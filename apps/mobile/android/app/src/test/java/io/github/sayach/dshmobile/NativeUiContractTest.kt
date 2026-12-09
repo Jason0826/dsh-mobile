@@ -103,6 +103,21 @@ class NativeUiContractTest {
         assertTrue(!source.contains("0x99FFFFFF"))
     }
 
+    @Test
+    fun notificationNavigationIsConsumedOnce() {
+        // `setIntent` keeps the delivered intent, so an unchecked extra replays after a recreate
+        // (dark mode, font size, display size all recreate this Activity).
+        assertTrue(methodBody("onCreate").contains("consumeNotificationNavigate(intent)"))
+        assertTrue(methodBody("onNewIntent").contains("consumeNotificationNavigate(intent)"))
+        val helper = methodBody("consumeNotificationNavigate")
+        val read = helper.indexOf("getStringExtra(NativeBridgePolicy.EXTRA_NOTIFICATION_NAVIGATE)")
+        val remove = helper.indexOf("removeExtra(NativeBridgePolicy.EXTRA_NOTIFICATION_NAVIGATE)")
+        assertTrue("the route is read", read >= 0)
+        assertTrue("the extra is removed only after reading it", remove > read)
+        assertTrue("the consumed value still goes through the bounded sanitizer",
+            helper.contains("sanitizeNotificationNavigate("))
+    }
+
     private fun activitySource(): String =
         sourceFile("java/io/github/sayach/dshmobile/MainActivity.kt").readText()
 

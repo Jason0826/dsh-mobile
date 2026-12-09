@@ -293,9 +293,7 @@ class MainActivity : Activity() {
         applyStatusBarIconContrast(window, getColor(R.color.app_background))
         nearbyPermissionLimited = preferences.getBoolean(PREFERENCE_NEARBY_PERMISSION_LIMITED, false)
         migrateLegacyDeviceSlots()
-        pendingNotificationNavigate = NativeBridgePolicy.sanitizeNotificationNavigate(
-            intent.getStringExtra(NativeBridgePolicy.EXTRA_NOTIFICATION_NAVIGATE).orEmpty(),
-        ).ifEmpty { null }
+        pendingNotificationNavigate = consumeNotificationNavigate(intent).ifEmpty { null }
         val retainedHandoff = lastNonConfigurationInstance as? RetainedBridgeHandoff
         restoredNativeBridgeState = retainedHandoff?.bridgeState
             ?: savedInstanceState?.getBundle(STATE_NATIVE_BRIDGE)
@@ -349,9 +347,8 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val navigate = NativeBridgePolicy.sanitizeNotificationNavigate(
-            intent.getStringExtra(NativeBridgePolicy.EXTRA_NOTIFICATION_NAVIGATE).orEmpty(),
-        ).ifEmpty { return }
+        val navigate = consumeNotificationNavigate(intent)
+        if (navigate.isEmpty()) return
         pendingNotificationNavigate = navigate
         val origin = gatewayOrigin
         val browser = webView
@@ -370,6 +367,17 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    /**
+     * Reads and consumes the one-shot Session route a notification intent carries. `setIntent`
+     * keeps the delivered intent on the Activity, so an unchecked extra is re-applied by the next
+     * recreate; [EXTRA_REOPEN_SETTINGS] is read and removed the same way.
+     */
+    private fun consumeNotificationNavigate(intent: Intent?): String {
+        val value = intent?.getStringExtra(NativeBridgePolicy.EXTRA_NOTIFICATION_NAVIGATE).orEmpty()
+        intent?.removeExtra(NativeBridgePolicy.EXTRA_NOTIFICATION_NAVIGATE)
+        return NativeBridgePolicy.sanitizeNotificationNavigate(value)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
