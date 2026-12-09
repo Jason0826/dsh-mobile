@@ -3,6 +3,7 @@ package io.github.sayach.dshmobile
 import android.content.res.Configuration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -273,4 +274,62 @@ class NativeBridgePolicyTest {
         assertFalse(NativeBridgePolicy.notificationIntentData("a b/../c").contains(' '))
         assertFalse(NativeBridgePolicy.notificationIntentData("a b/../c").removePrefix("dshmobile://task-notification/").contains('/'))
     }
+
+    @Test
+    fun sessionLinkAcceptsOnlyTheBoundedExternalShape() {
+        val lan = sessionLink()
+        assertNotNull(lan)
+        assertEquals("/?dsh-session=YWJj", lan!!.route)
+        assertEquals("abcdef12", lan.instancePrefix)
+        assertEquals(NativeBridgePolicy.SessionLink.Mode.LAN, lan.mode)
+        assertEquals(
+            NativeBridgePolicy.SessionLink.Mode.REMOTE,
+            sessionLink(query = "host=abcdef12&mode=remote")!!.mode,
+        )
+        assertEquals(
+            NativeBridgePolicy.SessionLink.Mode.IROH,
+            sessionLink(query = "host=abcdef12&mode=iroh")!!.mode,
+        )
+        // A full 64-character fingerprint and a 256-character token are still accepted.
+        assertNotNull(sessionLink(query = "host=" + "a".repeat(64) + "&mode=lan", segments = listOf("x".repeat(256))))
+        // Wrong scheme, authority or extra parts of the URI.
+        assertNull(sessionLink(scheme = "DshMobile"))
+        assertNull(sessionLink(scheme = "https"))
+        assertNull(sessionLink(authority = "task-notification"))
+        assertNull(sessionLink(authority = "session:3443"))
+        assertNull(sessionLink(authority = "user@session"))
+        assertNull(sessionLink(fragment = "x"))
+        // Wrong token shapes.
+        assertNull(sessionLink(segments = emptyList()))
+        assertNull(sessionLink(segments = listOf("")))
+        assertNull(sessionLink(segments = listOf("x".repeat(257))))
+        assertNull(sessionLink(segments = listOf("abc=def")))
+        assertNull(sessionLink(segments = listOf("abc+def")))
+        assertNull(sessionLink(segments = listOf("abc/def")))
+        assertNull(sessionLink(segments = listOf("abc%2Fdef")))
+        assertNull(sessionLink(segments = listOf("a", "b")))
+        // Missing, unknown, repeated or malformed parameters.
+        assertNull(sessionLink(query = null))
+        assertNull(sessionLink(query = ""))
+        assertNull(sessionLink(query = "host=abcdef12"))
+        assertNull(sessionLink(query = "mode=lan"))
+        assertNull(sessionLink(query = "host=abcdef12&mode=lan&x=1"))
+        assertNull(sessionLink(query = "host=abcdef12&host=abcdef12&mode=lan"))
+        assertNull(sessionLink(query = "host=abcdef12&mode=lan&"))
+        assertNull(sessionLink(query = "host=abcdef1&mode=lan"))
+        assertNull(sessionLink(query = "host=" + "a".repeat(65) + "&mode=lan"))
+        assertNull(sessionLink(query = "host=ABCDEF12&mode=lan"))
+        assertNull(sessionLink(query = "host=abcdef12&mode=LAN"))
+        assertNull(sessionLink(query = "host=abcdef12&mode=wifi"))
+        assertNull(sessionLink(query = "host=abcdef12&mode=lan=extra"))
+    }
+
+    private fun sessionLink(
+        scheme: String? = "dshmobile",
+        authority: String? = "session",
+        segments: List<String>? = listOf("YWJj"),
+        query: String? = "host=abcdef12&mode=lan",
+        fragment: String? = null,
+    ): NativeBridgePolicy.SessionLink? =
+        NativeBridgePolicy.parseSessionLink(scheme, authority, segments, query, fragment)
 }

@@ -38,6 +38,43 @@ class LauncherManifestTest {
     }
 
     @Test
+    fun theExternalSessionLinkUsesItsOwnTrampoline() {
+        val manifest = sourceFile("AndroidManifest.xml")
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(manifest)
+        val activities = doc.getElementsByTagName("activity")
+        val entries = (0 until activities.length).map { activities.item(it) as Element }
+        val main = entries.single { it.getAttributeNS(ANDROID_NAMESPACE, "name") == ".MainActivity" }
+        assertEquals(0, main.getElementsByTagName("intent-filter").length)
+        val trampoline = entries.single { it.getAttributeNS(ANDROID_NAMESPACE, "name") == ".SessionLinkActivity" }
+        assertEquals("true", trampoline.getAttributeNS(ANDROID_NAMESPACE, "exported"))
+        assertEquals("true", trampoline.getAttributeNS(ANDROID_NAMESPACE, "noHistory"))
+        val filters = trampoline.getElementsByTagName("intent-filter")
+        assertEquals(1, filters.length)
+        val filter = filters.item(0) as Element
+        assertEquals("android.intent.action.VIEW",
+            (filter.getElementsByTagName("action").item(0) as Element).getAttributeNS(ANDROID_NAMESPACE, "name"))
+        assertEquals(
+            setOf("android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"),
+            (0 until filter.getElementsByTagName("category").length)
+                .map { (filter.getElementsByTagName("category").item(it) as Element).getAttributeNS(ANDROID_NAMESPACE, "name") }
+                .toSet(),
+        )
+        val data = filter.getElementsByTagName("data")
+        assertEquals(1, data.length)
+        assertEquals("dshmobile", (data.item(0) as Element).getAttributeNS(ANDROID_NAMESPACE, "scheme"))
+        assertEquals("session", (data.item(0) as Element).getAttributeNS(ANDROID_NAMESPACE, "host"))
+        // Exactly one component may claim scheme+host, so no launcher alias opens a Session link.
+        val claims = (0 until doc.getElementsByTagName("data").length)
+            .map { doc.getElementsByTagName("data").item(it) as Element }
+            .filter {
+                it.getAttributeNS(ANDROID_NAMESPACE, "scheme") == "dshmobile" &&
+                    it.getAttributeNS(ANDROID_NAMESPACE, "host") == "session"
+            }
+        assertEquals(1, claims.size)
+    }
+
+    @Test
     fun settingsUseOneGearEntryAndPersistOnlyAfterTheComponentUpdate() {
         val source = sourceFile("java/io/github/sayach/dshmobile/MainActivity.kt").readText()
         assertTrue(source.contains("setOnClickListener { showSettings() }"))

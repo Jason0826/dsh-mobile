@@ -222,6 +222,7 @@ internal object NativeBridgePolicy {
         || this in '0'..'9' || this == '-' || this == '.' || this == '_' || this == '~'
 
     private const val NOTIFICATION_INTENT_SCHEME = "dshmobile://task-notification/"
+    private val SESSION_LINK_HOST = Regex("^[a-f0-9]{8,64}$")
 
     /**
      * Resolve the pending Session route for a new Activity instance.
@@ -239,6 +240,62 @@ internal object NativeBridgePolicy {
     ): String? {
         val candidate = if (isRecreation) restoredPending else launchExtra
         return candidate?.let(::sanitizeNotificationNavigate)?.ifEmpty { null }
+    }
+
+    /**
+     * One validated external `dshmobile://session/<token>?host=<prefix>&mode=<lan|remote|iroh>`
+     * link. The route is the same bounded value a task notification carries; [instancePrefix] is
+     * the first eight or more characters of the computer's CA fingerprint.
+     */
+    internal data class SessionLink(
+        val route: String,
+        val instancePrefix: String,
+        val mode: Mode,
+    ) {
+        internal enum class Mode { LAN, REMOTE, IROH }
+    }
+
+    /**
+     * Parse the external Session link. Only the exact scheme, authority, one token segment, one
+     * `host` and one `mode` parameter are accepted; fragments, user info, ports, percent-encoding
+     * and unknown or repeated parameters are rejected instead of coerced.
+     */
+    fun parseSessionLink(
+        scheme: String?,
+        authority: String?,
+        pathSegments: List<String>?,
+        query: String?,
+        fragment: String?,
+    ): SessionLink? {
+        if (scheme != "dshmobile" || authority != "session" || fragment != null) return null
+        val token = pathSegments?.singleOrNull().orEmpty()
+        val route = sanitizeNotificationNavigate("/?dsh-session=$token")
+        if (route.isEmpty()) return null
+        val parameters = sessionLinkParameters(query) ?: return null
+        if (parameters.keys != setOf("host", "mode")) return null
+        val prefix = parameters.getValue("host")
+        if (!SESSION_LINK_HOST.matches(prefix)) return null
+        val mode = when (parameters.getValue("mode")) {
+            "lan" -> SessionLink.Mode.LAN
+            "remote" -> SessionLink.Mode.REMOTE
+            "iroh" -> SessionLink.Mode.IROH
+            else -> return null
+        }
+        return SessionLink(route, prefix, mode)
+    }
+
+    private fun sessionLinkParameters(query: String?): Map<String, String>? {
+        if (query.isNullOrEmpty()) return null
+        val values = mutableMapOf<String, String>()
+        for (part in query.split('&')) {
+            val separator = part.indexOf('=')
+            if (separator <= 0 || separator != part.lastIndexOf('=')) return null
+            val key = part.substring(0, separator)
+            val value = part.substring(separator + 1)
+            if ((key != "host" && key != "mode") || value.isEmpty()) return null
+            if (values.put(key, value) != null) return null
+        }
+        return values
     }
 
     /**

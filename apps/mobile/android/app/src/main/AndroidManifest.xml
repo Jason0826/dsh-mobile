@@ -60,6 +60,19 @@
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".SessionLinkActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="dshmobile" android:host="session" />
+            </intent-filter>
+        </activity>
         <!-- MainActivity stays exported for existing explicit launcher shortcuts and
              notification intents. New launcher entries use the selectable aliases. -->
         <!-- One selected alias remains enabled after a switch. The default mascot

@@ -261,6 +261,7 @@ class MainActivity : Activity() {
     }
     private var deviceListRefreshRunnable: Runnable? = null
     private var activeDeviceKey: String? = null
+    private var pendingSessionTarget: SessionTarget? = null
     private val deviceStatusViews = mutableMapOf<String, TextView>()
     private var deviceListStatus: TextView? = null
     private var deviceUndoPopup: PopupWindow? = null
@@ -298,6 +299,12 @@ class MainActivity : Activity() {
             restoredPending = savedInstanceState?.getString(STATE_PENDING_NOTIFICATION_NAVIGATE),
             isRecreation = savedInstanceState != null,
         )
+        pendingSessionTarget = if (savedInstanceState != null) {
+            parseSessionTarget(savedInstanceState.getString(STATE_PENDING_SESSION_TARGET))
+        } else {
+            parseSessionTarget(intent)
+        }
+        intent.removeExtra(SessionLinkActivity.EXTRA_SESSION_LINK_TARGET)
         val retainedHandoff = lastNonConfigurationInstance as? RetainedBridgeHandoff
         restoredNativeBridgeState = retainedHandoff?.bridgeState
             ?: savedInstanceState?.getBundle(STATE_NATIVE_BRIDGE)
@@ -353,7 +360,26 @@ class MainActivity : Activity() {
         setIntent(intent)
         val navigate = NativeBridgePolicy.sanitizeNotificationNavigate(
             intent.getStringExtra(NativeBridgePolicy.EXTRA_NOTIFICATION_NAVIGATE).orEmpty(),
-        ).ifEmpty { return }
+        )
+        val target = parseSessionTarget(intent)
+        intent.removeExtra(SessionLinkActivity.EXTRA_SESSION_LINK_TARGET)
+        if (target != null && navigate.isNotEmpty()) {
+            val record = pairedDeviceStore.load().firstOrNull { it.matchesSessionTarget(target) }
+            if (record == null) {
+                // The link names a computer this App does not have; do not send the route
+                // to whichever device happens to be active.
+                pendingNotificationNavigate = null
+                return
+            }
+            if (record.key != activeDeviceKey) {
+                // The link names another paired computer: connect there, and let showBrowser
+                // consume the route once that browser exists.
+                pendingNotificationNavigate = navigate
+                connectPairedDevice(record)
+                return
+            }
+        }
+        if (navigate.isEmpty()) return
         pendingNotificationNavigate = navigate
         val origin = gatewayOrigin
         val browser = webView
@@ -374,6 +400,37 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * The computer a link names, as `MODE:instanceIdPrefix`. It is written only by
+     * [SessionLinkActivity] and re-validated here before any record is trusted.
+     */
+    private data class SessionTarget(val mode: NativeBridgePolicy.SessionLink.Mode, val prefix: String)
+
+    private fun parseSessionTarget(intent: Intent?): SessionTarget? =
+        parseSessionTarget(intent?.getStringExtra(SessionLinkActivity.EXTRA_SESSION_LINK_TARGET))
+
+    private fun parseSessionTarget(value: String?): SessionTarget? {
+        if (value == null) return null
+        val separator = value.indexOf(':')
+        if (separator <= 0 || separator != value.lastIndexOf(':')) return null
+        val mode = NativeBridgePolicy.SessionLink.Mode.entries.firstOrNull {
+            it.name == value.substring(0, separator)
+        } ?: return null
+        val prefix = value.substring(separator + 1)
+        if (!SESSION_TARGET_PREFIX.matches(prefix)) return null
+        return SessionTarget(mode, prefix)
+    }
+
+    /** LAN, plain remote and iroh are separate records even for the same computer. */
+    private fun PairedDeviceRecord.matchesSessionTarget(target: SessionTarget): Boolean {
+        if (!instanceId.startsWith(target.prefix)) return false
+        return when (target.mode) {
+            NativeBridgePolicy.SessionLink.Mode.LAN -> mode == AccessMode.LAN
+            NativeBridgePolicy.SessionLink.Mode.REMOTE -> mode == AccessMode.REMOTE && iroh == null
+            NativeBridgePolicy.SessionLink.Mode.IROH -> mode == AccessMode.REMOTE && iroh != null
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt(STATE_NEXT_FILE_CHOOSER_CODE, webFileChooserRequestCodes.nextCode())
         outState.putBoolean(STATE_SHOWING_SETUP, showingSetup)
@@ -381,6 +438,7 @@ class MainActivity : Activity() {
         // The launch Intent is read once, so a recreation that arrives before the browser consumes
         // the route has to carry it itself.
         pendingNotificationNavigate?.let { outState.putString(STATE_PENDING_NOTIFICATION_NAVIGATE, it) }
+        pendingSessionTarget?.let { outState.putString(STATE_PENDING_SESSION_TARGET, it.mode.name + ":" + it.prefix) }
         (nativeBridge?.saveState() ?: restoredNativeBridgeState)?.let { outState.putBundle(STATE_NATIVE_BRIDGE, it) }
         deferredBridgeResult?.let { result ->
             outState.putInt(STATE_DEFERRED_BRIDGE_REQUEST, result.requestCode)
@@ -1033,6 +1091,20 @@ class MainActivity : Activity() {
         if (legacyStorageUnavailable || pairedDeviceStore.storageUnavailable) {
             showConnectionCenter()
             showCredentialStorageFailure()
+            return
+        }
+        val linkTarget = pendingSessionTarget
+        pendingSessionTarget = null
+        if (linkTarget != null) {
+            val linkDevice = devices.firstOrNull { it.matchesSessionTarget(linkTarget) }
+            if (linkDevice == null) {
+                // Never apply a route to a computer the link did not name.
+                pendingNotificationNavigate = null
+                showDeviceList()
+                return
+            }
+            activeDeviceKey = linkDevice.key
+            restoreStartupDevice(linkDevice)
             return
         }
         if (devices.isEmpty() || launchBehavior() == LaunchBehavior.DEVICE_LIST) {
@@ -5879,6 +5951,8 @@ class MainActivity : Activity() {
         const val STATE_PENDING_UPDATE_CODE = "pending_update_code"
         const val STATE_PENDING_UPDATE_TAG = "pending_update_tag"
         const val STATE_PENDING_NOTIFICATION_NAVIGATE = "pending_notification_navigate"
+        const val STATE_PENDING_SESSION_TARGET = "pending_session_target"
+        private val SESSION_TARGET_PREFIX = Regex("^[a-f0-9]{8,64}$")
         private const val STATE_NEXT_FILE_CHOOSER_CODE = "next_file_chooser_request_code"
         private val webFileChooserRequestCodes = WebFileChooserRequestCodes()
         const val DOWNLOAD_DESTINATION_REQUEST = 4102
